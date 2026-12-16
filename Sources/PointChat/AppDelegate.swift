@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var askedScreen = false
     private let screenItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let accessibilityItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private let shareName = NSMenuItem(title: "Include My Full Name in Messages", action: #selector(toggleName), keyEquivalent: "")
     private let placeItems = NSMenu()
     private let siteItems = NSMenu()
     private var signals: [DispatchSourceSignal] = []
@@ -65,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sites = NSMenuItem(title: "Websites With Their Own Bot", action: nil, keyEquivalent: "")
         sites.submenu = siteItems
         menu.addItem(sites)
+        shareName.target = self
+        menu.addItem(shareName)
 
         // The two permissions, as they are now: a click opens the right list in System Settings.
         menu.addItem(.separator())
@@ -142,7 +145,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         BigPointer.stop()
     }
 
+    @objc private func toggleName() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "shareFullName"), forKey: "shareFullName")
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        shareName.state = UserDefaults.standard.bool(forKey: "shareFullName") ? .on : .off
         placeItems.removeAllItems()
         for place in Places.all {
             placeItems.addItem(ActionItem(Places.menuTitle(place), on: place == Places.current) { [weak self] in

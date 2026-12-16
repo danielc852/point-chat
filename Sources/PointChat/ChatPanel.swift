@@ -414,6 +414,7 @@ final class PointSession {
         model.collect = { [weak self] in await self?.freeze() }
         pointer.ignore = { [weak self] in self.map { Geometry.flip($0.panel.frame) } ?? .null }
         pointer.onTarget = { [weak self] target in self?.mark(target) }
+        pointer.onChoosing = { [weak self] in self?.model.choosingTarget = $0 }
         model.onPickBot = { [weak self] in self?.pickBot() }
     }
 
@@ -543,7 +544,6 @@ final class PointSession {
             follow(window)
             bringForward(target)
         }
-        debugLog("on \(model.liveLabel ?? "?") \(target.rect) site \(target.site ?? "-") bot \(model.botName ?? "-")\(model.lock == nil ? "" : " (locked)")")
     }
 
     /// The pointer is in another window (maybe on another screen): the bar goes there, to the
@@ -591,7 +591,6 @@ final class PointSession {
             self.raised = target
             self.pointer.bringForward(target) { [weak self] moved in
                 guard let self, moved, !self.closed else { return }
-                debugLog("brought \(target.appName) forward")
                 for delay in [0.05, 0.25] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                         guard let self, !self.closed else { return }
@@ -613,9 +612,7 @@ final class PointSession {
     private func freeze() async -> Pointed? {
         pointer.stop()
         BigPointer.stop()
-        let pointed = await pointer.collect()
-        debugLog("collected \(pointed?.text.count ?? 0) characters, picture \(pointed?.picture?.lastPathComponent ?? "none")")
-        return pointed
+        return await pointer.collect()
     }
 
     /// The window is as tall as its content and grows upwards from the bar.

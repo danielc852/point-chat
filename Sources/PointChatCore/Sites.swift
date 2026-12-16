@@ -6,8 +6,8 @@ public struct SiteRule: Codable, Equatable {
     public var site: String
     /// The Mac whose Orca has the bot, as ssh reaches it. nil is this Mac.
     public var host: String?
-    /// The bot's id in that Orca, and its name: the name is shown, and finds the bot again if
-    /// it was made anew and has another id.
+    /// Older rules may lack an id. Keep them locked until the user chooses a bot again.
+    /// The name is for display only.
     public var botId: String?
     public var bot: String
 
@@ -40,10 +40,10 @@ public enum Sites {
         return name
     }
 
-    /// The page's address as the bot is told it: without what follows `?` or `#`, which can
-    /// hold sign-in codes.
+    /// Only the origin is useful for context. Even a path can contain a private share code.
     public static func address(of url: URL) -> String? {
         guard name(of: url) != nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = ""
         parts.query = nil
         parts.fragment = nil
         parts.user = nil
@@ -56,9 +56,11 @@ public enum Sites {
         return rules.first { $0.site == site }
     }
 
-    /// The rule's bot among an Orca's bots: by id, or else by name.
-    public static func bot(of rule: SiteRule, in bots: [Bot]) -> Bot? {
-        bots.first { $0.id == rule.botId } ?? bots.first { $0.name.caseInsensitiveCompare(rule.bot) == .orderedSame }
+    /// A bot id is meaningful only on the Mac where the rule was created.
+    public static func bot(of rule: SiteRule, in bots: [Bot], on place: OrcaPlace) -> Bot? {
+        guard rule.host == place.host, let id = rule.botId,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return bots.first { $0.id == id && !$0.paused }
     }
 
     /// A website has one rule: a new one takes the place of the old one.

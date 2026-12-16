@@ -62,6 +62,8 @@ struct Pointed {
 @MainActor
 final class Pointer {
     var onTarget: (Target) -> Void = { _ in }
+    var onChoosing: (Bool) -> Void = { _ in }
+    private var selection = 0
     /// The pointer is not followed, and clicks are not caught, over this rectangle (our own chat window).
     var ignore: () -> CGRect = { .null }
     /// True while a menu of ours is open: nothing is followed and no click is caught.
@@ -263,6 +265,7 @@ final class Pointer {
                         if !same {
                             let drawn = CFAbsoluteTimeGetCurrent()
                             self.onTarget(found)
+                            if self.selection > 0 { self.onChoosing(false) }
                             self.pace.draw.append((CFAbsoluteTimeGetCurrent() - drawn) * 1000)
                             self.pace.changes += 1
                         }
@@ -285,22 +288,24 @@ final class Pointer {
         switch type {
         case .leftMouseDown:
             if ignore().contains(point) { return false } // a click in our own window
+            selection += 1
+            onChoosing(true)
             pressed = point
             dragging = false
             return true
         case .leftMouseDragged:
             guard let from = pressed else { return false }
             if !dragging && hypot(point.x - from.x, point.y - from.y) > 5 { dragging = true }
-            if dragging { show(area(from, point), app: nil) }
+            if dragging { showArea(area(from, point), site: target?.site) }
             return true
         case .leftMouseUp:
             guard let from = pressed else { return false }
             pressed = nil
             let rect = area(from, point)
             if dragging, rect.width >= 12, rect.height >= 12 {
-                keepArea(rect)
+                keep(at: from, area: rect)
             } else {
-                keepItem(at: point)
+                keep(at: point)
             }
             dragging = false
             return true
@@ -313,39 +318,38 @@ final class Pointer {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
-    private func show(_ rect: CGRect, app: Finder.Window?) {
-        // A dragged area is on the website the drag began on.
-        let target = Target(rect: rect, pid: app?.pid ?? 0, appName: app?.owner ?? "", windowTitle: app?.title,
-                            kind: "area", window: nil, site: self.target?.site, address: self.target?.address,
-                            windowElement: nil, element: nil)
-        self.target = target
-        onTarget(target)
+    private func showArea(_ rect: CGRect, site: String?) {
+        // The site is only for choosing a bot. No window details travel with an area.
+        let area = Target(rect: rect, pid: 0, appName: "", windowTitle: nil,
+                          kind: "area", window: nil, site: site, address: nil,
+                          windowElement: nil, element: nil)
+        target = area
+        onTarget(area)
     }
 
-    private func keepArea(_ rect: CGRect) {
-        kept = true
-        show(rect, app: nil)
-        let finder = self.finder
-        queue.async {
-            let under = finder.topWindow(at: CGPoint(x: rect.midX, y: rect.midY))
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    if !self.stopped, self.target?.rect == rect { self.show(rect, app: under) }
-                }
-            }
-        }
-    }
-
-    private func keepItem(at point: CGPoint) {
+    private func keep(at point: CGPoint, area: CGRect? = nil) {
         kept = true
         let finder = self.finder
+        let current = selection
         queue.async {
+            // Resolve the actual click or drag origin even if typing froze the last hover.
             let found = finder.find(at: point)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    guard !self.stopped, let found else { return }
-                    self.target = found
-                    self.onTarget(found)
+                    guard !self.stopped, current == self.selection else { return }
+                    if let area {
+                        self.showArea(area, site: found?.site)
+                    } else if let found {
+                        self.target = found
+                        self.onTarget(found)
+                    } else {
+                        // Do not send to the previous site's bot after a missed click.
+                        self.kept = false
+                        self.target = nil
+                        self.refresh()
+                        return
+                    }
+                    self.onChoosing(false)
                 }
             }
         }
@@ -471,7 +475,9 @@ final class Pointer {
             queue.async { continuation.resume(returning: target.element.map { Finder.text(of: $0) } ?? "") }
         }
         var picture: URL?
-        if Capture.allowed {
+        // A visible link can reveal the very codes removed from the text. A manual drag
+        // is an explicit picture selection and has no accessibility text or window title.
+        if Capture.allowed, !Message.containsLink(text), !Message.containsLink(target.windowTitle ?? "") {
             picture = try? await Capture.shoot(target.rect)
         }
         return Pointed(appName: target.appName, windowTitle: target.windowTitle, kind: target.kind, text: text,

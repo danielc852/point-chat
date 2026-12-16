@@ -36,7 +36,7 @@ final class MessageTests: XCTestCase {
     func testComposeAndCutBack() {
         let sent = Message.compose(question: "  What does this error mean?\n\nSecond paragraph. ", asker: "Alex  Kim",
                                    appName: "Slack", windowTitle: "general", kind: "text",
-                                   text: "Build failed\n\nexit code 1", imagePath: "/tmp/p.png")
+                                   text: "Build failed\n\nexit code 1")
         XCTAssertEqual(sent, """
         Asked by: Alex Kim (through Point & Chat on this Mac)
 
@@ -51,14 +51,39 @@ final class MessageTests: XCTestCase {
 
         exit code 1
         </pointed-text>
-        A picture of it is saved at /tmp/p.png
         """)
         XCTAssertEqual(Message.displayText(sent), "What does this error mean?\n\nSecond paragraph.")
     }
 
-    func testPictureOnlyAndTextOnly() {
-        let picture = Message.compose(question: "Q", asker: "D", appName: "Preview", imagePath: "/tmp/p.png")
-        XCTAssertTrue(picture.hasSuffix("[Point & Chat] I pointed at this on my screen: something in Preview.\nA picture of it is saved at /tmp/p.png"))
+    func testNoNameOrAttachmentPathByDefault() {
+        XCTAssertEqual(Message.compose(question: "Q"), "Q")
+        XCTAssertEqual(Message.compose(question: "Q", asker: "  "), "Q")
+        XCTAssertEqual(Message.compose(question: "Q", appName: "", kind: "area", text: ""), "Q")
+        XCTAssertEqual(Message.displayText("Asked by: who?\n\nPlease check"), "Asked by: who?\n\nPlease check")
+    }
+
+    func testCapturedLinksAreHiddenButTypedQuestionsAreUnchanged() {
+        let url = "https://user:pw@shop.example.com/orders/private?token=secret#part"
+        let question = "Read \(url)"
+        let sent = Message.compose(question: question, appName: "Browser",
+                                   windowTitle: "Order - shop.example.com/orders/private",
+                                   text: "🚀 \(url)\nlocalhost:8080/signin?code=secret\nDone", address: url)
+        XCTAssertEqual(Message.displayText(sent), question)
+        let note = String(sent.dropFirst(question.count))
+        XCTAssertTrue(note.contains("Order - [link]"))
+        XCTAssertTrue(note.contains("🚀 [link]\n[link]\nDone"))
+        XCTAssertTrue(note.contains("The website is https://shop.example.com"))
+        for fragment in ["private", "secret", "pw@", "#part"] { XCTAssertFalse(note.contains(fragment)) }
+    }
+
+    func testLinkDetectionForAutomaticPictures() {
+        for text in ["HTTPS://shop.example.com/orders", "shop.example.com?token=secret", "localhost:8080/#top"] {
+            XCTAssertTrue(Message.containsLink(text), text)
+        }
+        XCTAssertFalse(Message.containsLink("Build failed\napi.js line 42"))
+    }
+
+    func testTextOnly() {
         let text = Message.compose(question: "Q", asker: "D", appName: "Notes", kind: "table", text: "a\nb")
         XCTAssertTrue(text.hasSuffix("table in Notes.\nIts text:\n<pointed-text>\na\nb\n</pointed-text>"))
         XCTAssertEqual(Message.displayText(text), "Q")
@@ -192,16 +217,18 @@ final class SitesTests: XCTestCase {
         XCTAssertNil(Sites.name(typed: ""))
     }
 
-    func testTheBotIsToldThePageWithoutItsCodes() {
+    func testOnlyWebsiteOriginIsSent() {
         XCTAssertEqual(Sites.address(of: URL(string: "https://user:pw@shop.example.com/orders/12?token=abc#top")!),
-                       "https://shop.example.com/orders/12")
+                       "https://shop.example.com")
+        XCTAssertEqual(Sites.address(of: URL(string: "http://localhost:8080/login")!), "http://localhost:8080")
         XCTAssertNil(Sites.address(of: URL(string: "file:///tmp/a.html")!))
         let sent = Message.compose(question: "Q", asker: "D", appName: "Chrome", address: "https://shop.example.com/orders")
-        XCTAssertTrue(sent.contains("The page is https://shop.example.com/orders"))
+        XCTAssertTrue(sent.contains("The website is https://shop.example.com"))
+        XCTAssertFalse(sent.contains("orders"))
         XCTAssertEqual(Message.displayText(sent), "Q")
     }
 
-    func testOneRuleAWebsiteAndTheBotIsFoundByIdThenByName() {
+    func testOneRulePerWebsite() {
         var rules = Sites.adding(SiteRule(site: "shop.example.com", host: "alex@192.0.2.10", botId: "b2", bot: "Shop"), to: [])
         rules = Sites.adding(SiteRule(site: "example.com", host: nil, botId: "b1", bot: "Helper"), to: rules)
         rules = Sites.adding(SiteRule(site: "example.com", host: nil, botId: "b9", bot: "Planner"), to: rules)
@@ -213,11 +240,28 @@ final class SitesTests: XCTestCase {
         XCTAssertEqual(Sites.decode("not json"), [])
         XCTAssertEqual(Sites.removing("example.com", from: rules).map(\.site), ["shop.example.com"])
 
-        let bots = [Bot(id: "b1", name: "Helper", agent: "claude", paused: false, avatarFile: nil),
-                    Bot(id: "b7", name: "shop", agent: "claude", paused: false, avatarFile: nil)]
-        let rule = rules[1]
-        XCTAssertEqual(Sites.bot(of: rule, in: bots)?.id, "b7") // its id is gone, its name is still there
-        XCTAssertEqual(Sites.bot(of: SiteRule(site: "s.example", host: nil, botId: "b1", bot: "Renamed"), in: bots)?.id, "b1")
-        XCTAssertNil(Sites.bot(of: SiteRule(site: "s.example", host: nil, botId: "x", bot: "Nobody"), in: bots))
+        XCTAssertNil(Sites.bot(of: rules[1], in: [], on: .mac("alex@192.0.2.10")))
+    }
+
+    func testRuleRequiresTheOriginalBotAndMac() {
+        var rule = SiteRule(site: "shop.example.com", host: nil, botId: "b1", bot: "Shop")
+        let replacement = Bot(id: "b7", name: "Shop", agent: "demo", paused: false, avatarFile: nil)
+        let original = Bot(id: "b1", name: "Renamed", agent: "demo", paused: false, avatarFile: nil)
+        let paused = Bot(id: "b1", name: "Shop", agent: "demo", paused: true, avatarFile: nil)
+        XCTAssertNil(Sites.bot(of: rule, in: [replacement, paused], on: .thisMac))
+        XCTAssertEqual(Sites.bot(of: rule, in: [replacement, original], on: .thisMac), original)
+        rule.host = "other-mac"
+        XCTAssertNil(Sites.bot(of: rule, in: [original], on: .thisMac))
+        XCTAssertEqual(Sites.bot(of: rule, in: [original], on: .mac("other-mac")), original)
+    }
+
+    func testMissingBotIDKeepsWebsiteLocked() {
+        let legacy = Sites.decode(#"[{"site":"shop.example.com","bot":"Shop"}]"#)
+        XCTAssertEqual(legacy.count, 1)
+        let bot = Bot(id: "b1", name: "Shop", agent: "demo", paused: false, avatarFile: nil)
+        for id in [nil, "", "  "] as [String?] {
+            let rule = SiteRule(site: "shop.example.com", host: nil, botId: id, bot: "Shop")
+            XCTAssertNil(Sites.bot(of: rule, in: [bot], on: .thisMac))
+        }
     }
 }

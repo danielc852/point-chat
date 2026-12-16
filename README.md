@@ -31,12 +31,23 @@ change the socket this app uses and break it.
    under them, which Mac's Orca they are from); Tab goes to the next bot. Esc closes.
    The chat stays in Orca as one of the bot's chats.
 
-The bot receives the question, your macOS account's full name ("Asked by: …", on every message),
-which app and window the item is in (and the web page's address, without what follows `?` or
-`#`), the item's text (up to 6,000 characters), and a picture of it (saved in
-`~/Library/Application Support/PointChat/shots/`; pictures older than a week are removed the
-next time one is taken). All of it stays in Orca as part of the chat. See "What to know before
-using it".
+The bot gets your question. **Your macOS full name is off by default.** To include it on
+each message, check **Include My Full Name in Messages** in the menu bar. The setting
+persists until you uncheck it. It only controls the name added by this app.
+
+The first question can also include context from the screen.
+
+- **Point or click.** The bot gets the app name, window title, item type, up to 6,000
+  characters of item text, and the website's scheme, host and port when available.
+  Point & Chat can also attach a screenshot. It skips the automatic screenshot if it
+  detects a web link in the extracted text or window title.
+- **Drag.** Only the selected picture is attached to your question. The website at the
+  start of the drag determines which bot rule applies. The area can include other windows.
+  Check the outline and the selected bot before pressing Return.
+
+Screenshots are saved in `~/Library/Application Support/PointChat/shots/`. Taking another
+screenshot triggers cleanup of local captures older than a week. See “What to know before
+using it” for what can still identify you.
 
 Until the first message is sent, clicks and drags outside the bar choose things and do not reach
 the app under them. Scrolling still works.
@@ -60,13 +71,15 @@ What it needs:
 How it works: each request is one `ssh` run. A few lines of Python on that Mac read Orca's
 runtime file there, add Orca's key to the request and pass it through Orca's socket, so the key
 never leaves that Mac. The `ssh` connection is kept open for two minutes and shared (a request
-takes about 0.1 s after the first). The picture of what was pointed at is copied to that Mac's
-`~/Library/Application Support/PointChat/shots/` (removed after a week), because the bot reads
-it there. The bots' own pictures are copied here once, into
+takes about 0.1 s after the first). Pictures are copied to the other Mac's
+`~/Library/Application Support/PointChat/shots/`. Each upload attempts to remove older
+Point & Chat pictures there once they are over a week old. If you stop uploading,
+the files can remain indefinitely. Local copies of remote bot pictures are cached in
 `~/Library/Application Support/PointChat/avatars/`.
 
-`PointChat --check --on user@address` tries all of this (bots, pictures, reading a chat) without
-sending anything to a bot.
+`PointChat --check --on user@address` reads the bot list, pictures and one chat without
+sending a message. **Adding `--image FILE` uploads that file to the other Mac** even
+during a check. Use a sample image you are comfortable leaving there.
 
 ## A website with its own bot
 
@@ -85,14 +98,15 @@ bot alone. Away from the website, the bot you chose yourself comes back.
 
 A website is its address without the page (`shop.example.com`, or `localhost:8080` with a port);
 `www.` is ignored, other subdomains are websites of their own. The rule holds the bot's Orca
-too, so a website's bot can be on another Mac while your own choice is this Mac. If that
-Orca cannot be reached or no longer has the bot, nothing can be sent from that website: no
-other bot takes its place.
+too, so a website's bot can be on another Mac while your own choice is this Mac.
+The rule requires the original bot ID on the saved Mac. If the bot is missing or paused, or the rule has no ID, sending
+is blocked. To use a replacement, even one with the same name, remove the rule and
+choose the replacement explicitly.
 
 The website comes from the browser through the Accessibility permission (Chrome and its
 relatives, Safari, Firefox; also apps that are a web page inside, like Claude's). Without that
-permission no website is seen and no rule applies. The rules are in this app's settings on this
-Mac (`defaults read local.pointchat siteRules`, or with the identifier you built it with: see
+permission, or whenever the app cannot identify the website, no rule applies.
+The rules are in this app's settings on this Mac (`defaults read local.pointchat siteRules`, or with the identifier you built it with: see
 "Building").
 
 ## The shortcut and macOS
@@ -169,6 +183,9 @@ build/PointChat.app/Contents/MacOS/PointChat --check --on user@address
 ```
 
 `--on user@address` works with all three and takes the Orca of that Mac.
+`--ask` omits your macOS full name regardless of the menu setting. Add `--share-name`
+to include it for one question. `--image` uses the file you supply, including any
+embedded metadata.
 
 Two more, for finding out why something feels slow or looks wrong:
 
@@ -177,8 +194,9 @@ open -n build/PointChat.app --args --probe /tmp/probe.txt   # how long "what is 
 build/PointChat.app/Contents/MacOS/PointChat --pointer      # the mouse pointer's size now (1 is normal)
 ```
 
-`--probe` is started with `open` so that it runs with the app's own Accessibility permission
-(on the Mac it was written on: 1 to 7 ms for a point, 18 ms at worst).
+Start `--probe` with `open` to use the app's Accessibility permission. Its report lists
+app names and websites visible across your screens. Review it for private domains and
+project names before sharing it.
 
 How well the blue outline keeps up with the pointer is written down each time choosing ends, in
 `~/Library/Logs/PointChat/pace.log`: how many times the pointer moved, and in milliseconds how
@@ -186,33 +204,42 @@ long it took from a move to the outline being told, how much of that was asking 
 how long the drawing took. `POINTCHAT_DEMO_SWEEP=/tmp/pace.txt` (with `POINTCHAT_DEMO=1`, started
 with `open -n build/PointChat.app --env …`) measures the same with a made-up pointer crossing
 the screen for six seconds, or the area `POINTCHAT_SWEEP_AREA=x,y,width,height`, without
-touching the real mouse (over a web page in a browser, on the Mac it was written on: 6 to 7 ms
-in the middle, 9 in 10 under 16 ms, 60 to 90 ms at worst).
+touching the real mouse.
 
-`POINTCHAT_DEBUG=1` prints what it is doing to the terminal (when the program is started from a
-terminal, not with `open`). With `POINTCHAT_DEMO=1` the bar opens by itself, and
-`POINTCHAT_DEMO_SITES=a.example,-,b.example` then acts as if the pointer went from one website
-to the next (`-` is no website), to try the rules without a browser.
+`POINTCHAT_DEBUG=1` prints timing, window positions and permission status to the terminal.
+Review terminal output before sharing it. Other commands can print bot names, session IDs,
+SSH destinations, local paths and answers.
+
+With `POINTCHAT_DEMO=1` the bar opens by itself. `POINTCHAT_DEMO_SITES=a.example,-,b.example`
+simulates moving between websites (`-` means no website). It overrides actual site detection
+while set. Unset it before using real content.
 
 Other switches for trying things, none needed in normal use:
 
 - `POINTCHAT_DEMO_ASK="a question"` (with `POINTCHAT_DEMO=1`): **sends that question to the bot
   for real** as soon as the bar is open, with nothing pointed at.
 - `POINTCHAT_NO_CLICKS=1`: clicks outside the bar reach the apps under them while choosing.
-- `PointChat --shoot file.png x y width height`: saves a picture of that part of the screen.
+- `PointChat --shoot x,y,width,height` saves a screenshot and prints its path.
 - `PointChat --snapshot file.png [bar] [locked]`: draws the bar or the chat with made-up content
   into a picture, without Orca.
 
 ## What to know before using it
 
-- **What leaves this app.** Everything listed under "Using it" goes to the bot you chose, and so
-  into Orca's chat history, on this Mac or on the other Mac you named. Nothing goes anywhere else:
-  the app has no server and no measuring of its own.
+- **Where data goes.** Point & Chat sends messages to Orca on the selected Mac.
+  Orca keeps chat history. The bot, its model provider and its tools may process or
+  forward that data elsewhere. Check their settings before sharing confidential content.
+- **Pictures.** Orca receives a file path for each attachment. This path can include
+  the username on the Mac that hosts the bot. Point & Chat omits the path from the
+  message text. Bots that rely on a written path may no longer be able to read pictures.
+  Removing a screenshot file does not erase chat history.
 - **What you point at can speak to the bot.** The text of the item is handed to the bot marked as
   pointed-at text, but a bot that can use tools may still act on instructions hidden in a web
   page or a message you point at. Point at things you trust, or use a bot that cannot do harm.
-- **Addresses.** Only what follows `?` or `#` is cut from a web page's address. A secret that is
-  part of the path (some reset or share links) is sent.
+- **Links and sensitive content.** The website field omits credentials, paths, queries
+  and fragments. Recognized HTTP and HTTPS links and some addresses without a scheme
+  are replaced with `[link]` in captured text and titles. This filter can miss links.
+  It does not scan pixels, uploaded files or your typed question. Screen contents,
+  window titles, hostnames and file names can still reveal identities or secrets.
 - **Other apps are asked to describe themselves.** To read what is under the pointer, the app
   switches on the accessibility description of each app the pointer passes over
   (`AXManualAccessibility`, and `AXEnhancedUserInterface` for Chromium browsers), and leaves it on

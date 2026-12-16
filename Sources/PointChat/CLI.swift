@@ -3,7 +3,7 @@ import PointChatCore
 
 /// Terminal use, mostly to check the Orca side without any window:
 ///   PointChat --bots [--on user@address]
-///   PointChat --ask "What is in this picture?" [--bot "Helper"] [--image /path/to.png] [--wait 120] [--on user@address]
+///   PointChat --ask "What is in this picture?" [--bot "Helper"] [--image /path/to.png] [--wait 120] [--on user@address] [--share-name]
 /// `--on` takes the Orca of another Mac, through ssh, instead of this Mac's.
 enum CLI {
     @MainActor static func run(_ args: [String]) -> Int32? {
@@ -13,6 +13,7 @@ enum CLI {
         }
         let orca = OrcaClient(place: place)
         if let i = args.firstIndex(of: "--probe"), i + 1 < args.count {
+            fputs("The probe report includes app names and visible websites. Review it before sharing.\n", stderr)
             return (try? Pointer.probe().write(toFile: args[i + 1], atomically: true, encoding: .utf8)) != nil ? 0 : 1
         }
         if args.contains("--pointer") {
@@ -28,8 +29,13 @@ enum CLI {
         if args.contains("--bots") { return bots(orca) }
         if args.contains("--check") { return check(orca, image: value("--image", args)) }
         if let i = args.firstIndex(of: "--ask"), i + 1 < args.count {
+            // A question, bot name or filename that happens to be "--share-name" is not consent.
+            let takesValue = ["--ask", "--image", "--bot", "--wait", "--on"]
+            let shareName = args.indices.contains { index in
+                args[index] == "--share-name" && (index == 0 || !takesValue.contains(args[index - 1]))
+            }
             return ask(args[i + 1], orca: orca, bot: value("--bot", args), image: value("--image", args),
-                       wait: Double(value("--wait", args) ?? "") ?? 120)
+                       wait: Double(value("--wait", args) ?? "") ?? 120, shareName: shareName)
         }
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             return Snapshot.write(to: args[i + 1], bar: args.contains("bar"), locked: args.contains("locked"))
@@ -40,8 +46,10 @@ enum CLI {
         if args.contains("--help") || args.contains("-h") {
             print("PointChat            the menu bar app (Control+Shift+Space to point)")
             print("PointChat --bots     list the bots of the Orca on this Mac")
-            print("PointChat --ask \"question\" [--bot NAME] [--image FILE] [--wait SECONDS]")
+            print("PointChat --ask \"question\" [--bot NAME] [--image FILE] [--wait SECONDS] [--share-name]")
+            print("  --share-name adds your macOS full name to this question")
             print("PointChat --check [--image FILE]   try the connection without sending anything to a bot")
+            print("  --check --image FILE --on user@address uploads the file to that Mac")
             print("  --on user@address  with any of these: the Orca of that Mac (through ssh) instead")
             print("PointChat --sites    the websites where only one bot answers")
             print("PointChat --site shop.example.com --bot NAME [--on user@address]   give a website its own bot")
@@ -93,6 +101,9 @@ enum CLI {
                 print("Reading a chat: \(state.entries.count) lines in \(String(format: "%.2f", Date().timeIntervalSince(again))) s")
             }
             if let image {
+                if let host = orca.place.host {
+                    fputs("Uploading the image to \(host) for the check. The file will remain there.\n", stderr)
+                }
                 print("Picture is at: \(try orca.deliver(picture: URL(fileURLWithPath: image).standardizedFileURL))")
             }
             return 0
@@ -144,7 +155,7 @@ enum CLI {
         }
     }
 
-    private static func ask(_ question: String, orca: OrcaClient, bot wanted: String?, image: String?, wait: Double) -> Int32 {
+    private static func ask(_ question: String, orca: OrcaClient, bot wanted: String?, image: String?, wait: Double, shareName: Bool) -> Int32 {
         do {
             let bots = try orca.bots().filter { !$0.paused }
             let match = wanted.map { w in bots.first { $0.name.caseInsensitiveCompare(w) == .orderedSame } } ?? bots.first
@@ -156,7 +167,7 @@ enum CLI {
             let session = try orca.startChat(botId: bot.id)
             var state = ChatState()
             state.apply(try orca.history(sessionId: session))
-            let text = Message.compose(question: question, asker: NSFullUserName(), imagePath: imagePath)
+            let text = Message.compose(question: question, asker: shareName ? NSFullUserName() : nil)
             try orca.send(sessionId: session, fence: state.fence, text: text, imagePaths: imagePath.map { [$0] } ?? [])
             fputs("Sent to \(bot.name), chat \(session). Waiting…\n", stderr)
 

@@ -12,6 +12,7 @@ final class ChatModel: ObservableObject {
     @Published var waiting = false
     @Published var tool: String?
     @Published var sending = false
+    @Published var choosingTarget = false
     @Published var error: String?
     /// A quiet line under the bar, for a permission that is still off.
     @Published var hint: String?
@@ -98,8 +99,15 @@ final class ChatModel: ObservableObject {
         let rule = Sites.rule(for: site, in: SiteStore.rules)
         guard rule != lock else { return }
         lock = rule
-        debugLog("website \(site ?? "-"): \(rule.map { "only \($0.bot)" } ?? "any bot")")
-        show(rule.map { OrcaPlace(host: $0.host) ?? ownPlace } ?? ownPlace)
+        guard let rule else { return show(ownPlace) }
+        guard let destination = OrcaPlace(host: rule.host), destination.host == rule.host else {
+            orca = nil
+            bots = []
+            botId = nil
+            error = "Invalid Mac for \(rule.site). Remove the rule and choose the bot again."
+            return
+        }
+        show(destination)
     }
 
     /// Makes this Orca the one the bar shows, with its bots.
@@ -126,16 +134,12 @@ final class ChatModel: ObservableObject {
     /// Which bot is chosen, after the list of bots or the website's rule changed.
     private func settle() {
         guard !started else { return }
-        defer { debugLog("bot \(botName ?? "none") of \(Places.menuTitle(place))\(lock == nil ? "" : ", the only one for \(lock!.site)")\(error.map { ": " + $0 } ?? "")") }
-        guard !bots.isEmpty else {
+        if let lock {
+            botId = Sites.bot(of: lock, in: bots, on: place)?.id
+            error = botId == nil ? "The saved bot for \(lock.site) is unavailable. Remove the rule and choose the bot again." : nil
+        } else if bots.isEmpty {
             botId = nil
             error = "Orca has no bots yet. Make one in Orca first."
-            return
-        }
-        if let lock {
-            // Never another bot in its place: without the rule's bot nothing can be sent.
-            botId = Sites.bot(of: lock, in: bots)?.id
-            error = botId == nil ? "\(lock.site) uses only the bot \(lock.bot), and \(Places.menuTitle(place)) has no bot of that name now." : nil
         } else {
             let wanted = [ownBot[Self.key(place)], UserDefaults.standard.string(forKey: lastBotKey)]
             botId = wanted.compactMap { id in bots.first { $0.id == id }?.id }.first ?? bots.first?.id
@@ -163,13 +167,13 @@ final class ChatModel: ObservableObject {
 
     /// Tab moves to the next bot, until the first message has gone.
     func nextBot() {
-        guard !started, lock == nil, bots.count > 1, let index = bots.firstIndex(where: { $0.id == botId }) else { return }
+        guard !started, !sending, lock == nil, bots.count > 1, let index = bots.firstIndex(where: { $0.id == botId }) else { return }
         botId = bots[(index + 1) % bots.count].id
         ownBot[Self.key(place)] = botId
     }
 
     var canSend: Bool {
-        !sending && botId != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !choosingTarget && !sending && botId != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func background<T>(_ work: @escaping () throws -> T) async throws -> T {
@@ -198,6 +202,7 @@ final class ChatModel: ObservableObject {
                     guard orca === self.orca else { return }
                     pictures = [:]
                     bots = again
+                    if lock != nil { settle() }
                 }
             } catch {
                 guard orca === self.orca else { return }
@@ -208,7 +213,17 @@ final class ChatModel: ObservableObject {
 
     func send() {
         guard canSend, let orca, let botId else { return }
+        if !started {
+            // A rule can change from the menu or CLI while this bar is open.
+            guard Sites.rule(for: site, in: SiteStore.rules) == lock else {
+                applyRules()
+                error = "The website rule changed. Check the selected bot before sending."
+                return
+            }
+            if let lock, Sites.bot(of: lock, in: bots, on: orca.place)?.id != botId { return }
+        }
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asker = UserDefaults.standard.bool(forKey: "shareFullName") ? NSFullUserName() : nil
         sending = true
         error = nil
         Task {
@@ -236,9 +251,9 @@ final class ChatModel: ObservableObject {
                 if let file = about?.picture {
                     picture = try await background { try orca.deliver(picture: file) }
                 }
-                let text = Message.compose(question: question, asker: NSFullUserName(), appName: about?.appName,
+                let text = Message.compose(question: question, asker: asker, appName: about?.appName,
                                            windowTitle: about?.windowTitle, kind: about?.kind, text: about?.text,
-                                           imagePath: picture, address: about?.address)
+                                           address: about?.address)
                 let fence = state.fence
                 try await background {
                     try orca.send(sessionId: session, fence: fence, text: text, imagePaths: picture.map { [$0] } ?? [])
