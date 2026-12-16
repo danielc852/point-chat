@@ -37,7 +37,7 @@ enum Places {
         field.stringValue = other ?? ""
         field.placeholderString = "user@address"
         alert.accessoryView = field
-        alert.addButton(withTitle: "Use This Mac's Orca")
+        alert.addButton(withTitle: "Use That Mac's Orca")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
@@ -45,23 +45,6 @@ enum Places {
               let place = OrcaPlace(host: field.stringValue), let host = place.host else { return nil }
         other = host
         return place
-    }
-}
-
-/// The websites that have a bot of their own ("on shop.example.com only Helper answers"),
-/// kept in this app's settings.
-@MainActor
-enum SiteStore {
-    static var rules: [SiteRule] {
-        get { Sites.decode(UserDefaults.standard.string(forKey: "siteRules")) }
-        set { UserDefaults.standard.set(Sites.encode(newValue), forKey: "siteRules") }
-    }
-
-    static func set(_ rule: SiteRule) { rules = Sites.adding(rule, to: rules) }
-    static func remove(_ site: String) { rules = Sites.removing(site, from: rules) }
-
-    static func title(_ rule: SiteRule) -> String {
-        "\(rule.site): \(rule.bot) (\(Places.menuTitle(OrcaPlace(host: rule.host) ?? .thisMac)))"
     }
 }
 

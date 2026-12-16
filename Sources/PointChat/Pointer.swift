@@ -296,7 +296,7 @@ final class Pointer {
         case .leftMouseDragged:
             guard let from = pressed else { return false }
             if !dragging && hypot(point.x - from.x, point.y - from.y) > 5 { dragging = true }
-            if dragging { showArea(area(from, point), site: target?.site) }
+            if dragging { showArea(area(from, point)) }
             return true
         case .leftMouseUp:
             guard let from = pressed else { return false }
@@ -318,10 +318,9 @@ final class Pointer {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
-    private func showArea(_ rect: CGRect, site: String?) {
-        // The site is only for choosing a bot. No window details travel with an area.
+    private func showArea(_ rect: CGRect) {
         let area = Target(rect: rect, pid: 0, appName: "", windowTitle: nil,
-                          kind: "area", window: nil, site: site, address: nil,
+                          kind: "area", window: nil, site: nil, address: nil,
                           windowElement: nil, element: nil)
         target = area
         onTarget(area)
@@ -329,25 +328,27 @@ final class Pointer {
 
     private func keep(at point: CGPoint, area: CGRect? = nil) {
         kept = true
+        if let area {
+            showArea(area)
+            onChoosing(false)
+            return
+        }
         let finder = self.finder
         let current = selection
         queue.async {
-            // Resolve the actual click or drag origin even if typing froze the last hover.
+            // Resolve the actual click point even if typing froze the last hover.
             let found = finder.find(at: point)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard !self.stopped, current == self.selection else { return }
-                    if let area {
-                        self.showArea(area, site: found?.site)
-                    } else if let found {
+                    if let found {
                         self.target = found
                         self.onTarget(found)
                     } else {
-                        // Do not send to the previous site's bot after a missed click.
+                        // Nothing under the click: keep what the outline already shows, and go
+                        // back to following the pointer (unless there is text in the bar).
                         self.kept = false
-                        self.target = nil
                         self.refresh()
-                        return
                     }
                     self.onChoosing(false)
                 }

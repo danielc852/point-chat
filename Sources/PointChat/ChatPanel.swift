@@ -238,19 +238,7 @@ struct ChatView: View {
         HStack(alignment: .center, spacing: 10) {
             if !model.started {
                 // A click on the bot's picture lists the bots (and the Orcas); Tab is the next bot.
-                Avatar(name: model.botName ?? model.lock?.bot, picture: model.avatar, size: 36)
-                    .overlay(alignment: .bottomTrailing) {
-                        // A small lock: this website has a bot of its own.
-                        if model.lock != nil {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(onPrimary)
-                                .frame(width: 15, height: 15)
-                                .background(Color.primary, in: Circle())
-                                .overlay(Circle().strokeBorder(onPrimary, lineWidth: 1.5))
-                                .offset(x: 3, y: 3)
-                        }
-                    }
+                Avatar(name: model.botName, picture: model.avatar, size: 36)
                     .contentShape(Circle())
                     .onTapGesture { model.onPickBot() }
                     .help(avatarHelp)
@@ -310,17 +298,13 @@ struct ChatView: View {
     }
 
     private var placeholder: String {
-        guard let name = model.botName else { return model.lock.map { "\($0.site) uses only \($0.bot)" } ?? "Ask about this" }
+        guard let name = model.botName else { return "Ask about this" }
         if model.started { return "Message \(name)" }
-        if model.lock != nil { return "Ask \(name)  ·  this website's bot" }
         return model.bots.count > 1 ? "Ask \(name)  ·  Tab to switch bots" : "Ask \(name) about this"
     }
 
     private var avatarHelp: String {
-        if let lock = model.lock {
-            return "\(lock.site) uses only \(lock.bot) (\(Places.menuTitle(model.place))). Click to change that."
-        }
-        return "\(model.botName ?? "No bot") (\(Places.menuTitle(model.place))): click to choose a bot, or press Tab for the next one"
+        "\(model.botName ?? "No bot") (\(Places.menuTitle(model.place))): click to choose a bot, or press Tab for the next one"
     }
 
     /// Bold, italics, code and links are drawn; line breaks stay as the bot wrote them.
@@ -418,8 +402,7 @@ final class PointSession {
         model.onPickBot = { [weak self] in self?.pickBot() }
     }
 
-    /// The list of bots, and under it which Orca they are from. On a website with a bot of its
-    /// own there is nothing to choose: only that bot, and a line that lifts the rule.
+    /// The list of bots, and under it which Orca they are from.
     private func pickBot() {
         guard !model.started, let view = panel.contentView else { return }
         let menu = NSMenu()
@@ -429,39 +412,18 @@ final class PointSession {
             item.isEnabled = false
             menu.addItem(item)
         }
-        if let lock = model.lock {
-            note("\(lock.site) uses only this bot")
-            let bot = model.bots.first { $0.id == model.botId }
-            menu.addItem(ActionItem(bot?.name ?? lock.bot, on: true, image: bot.flatMap { model.picture(of: $0) }?.circle(18)) {})
-            note(Places.menuTitle(model.place))
-            menu.addItem(.separator())
-            menu.addItem(ActionItem("Let Any Bot Answer on \(lock.site)") { [weak self] in
-                SiteStore.remove(lock.site)
-                self?.model.rulesChanged()
+        note("Bots of \(Places.menuTitle(model.place))")
+        for bot in model.bots {
+            menu.addItem(ActionItem(bot.name, on: bot.id == model.botId, image: model.picture(of: bot)?.circle(18)) { [weak self] in
+                self?.model.choose(bot)
             })
-        } else {
-            note("Bots of \(Places.menuTitle(model.place))")
-            for bot in model.bots {
-                menu.addItem(ActionItem(bot.name, on: bot.id == model.botId, image: model.picture(of: bot)?.circle(18)) { [weak self] in
-                    self?.model.choose(bot)
-                })
-            }
-            if model.bots.isEmpty { note(model.error == nil ? "Loading…" : "No bots") }
-            menu.addItem(.separator())
-            for place in Places.all {
-                menu.addItem(ActionItem(Places.menuTitle(place), on: place == model.place) { [weak self] in
-                    self?.model.use(place)
-                })
-            }
-            // Pointing at a website: the bot chosen now can become that website's only bot.
-            if let site = model.site, let bot = model.bots.first(where: { $0.id == model.botId }) {
-                let host = model.place.host
-                menu.addItem(.separator())
-                menu.addItem(ActionItem("Use Only \(bot.name) on \(site)") { [weak self] in
-                    SiteStore.set(SiteRule(site: site, host: host, botId: bot.id, bot: bot.name))
-                    self?.model.rulesChanged()
-                })
-            }
+        }
+        if model.bots.isEmpty { note(model.error == nil ? "Loading…" : "No bots") }
+        menu.addItem(.separator())
+        for place in Places.all {
+            menu.addItem(ActionItem(Places.menuTitle(place), on: place == model.place) { [weak self] in
+                self?.model.use(place)
+            })
         }
         // While the menu is open its clicks are its own, not a choice of something on screen.
         pointer.paused = true
@@ -538,8 +500,6 @@ final class PointSession {
         if model.liveLabel != label { model.liveLabel = label }
         if icons[target.pid] == nil { icons[target.pid] = NSRunningApplication(processIdentifier: target.pid)?.icon }
         if model.liveIcon !== icons[target.pid] { model.liveIcon = icons[target.pid] }
-        // (POINTCHAT_DEMO_SITES names the websites itself, to try the rules without a browser.)
-        if ProcessInfo.processInfo.environment["POINTCHAT_DEMO_SITES"] == nil { model.point(at: target.site) }
         if let window = target.window {
             follow(window)
             bringForward(target)
@@ -655,9 +615,9 @@ func debugLog(_ text: @autoclosure () -> String) {
 /// content into a picture, to check the layout without Orca or a screenshot.
 @MainActor
 enum Snapshot {
-    static func write(to path: String, bar: Bool, locked: Bool = false) -> Int32 {
+    static func write(to path: String, bar: Bool) -> Int32 {
         _ = NSApplication.shared
-        let model = ChatModel.sample(started: !bar, locked: locked)
+        let model = ChatModel.sample(started: !bar)
         var height: CGFloat = 0
         model.onHeight = { height = $0 }
         let host = NSHostingView(rootView: ChatView(model: model))

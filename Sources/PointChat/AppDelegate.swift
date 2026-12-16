@@ -13,7 +13,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let accessibilityItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let shareName = NSMenuItem(title: "Include My Full Name in Messages", action: #selector(toggleName), keyEquivalent: "")
     private let placeItems = NSMenu()
-    private let siteItems = NSMenu()
     private var signals: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -62,10 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let places = NSMenuItem(title: "Bots From", action: nil, keyEquivalent: "")
         places.submenu = placeItems
         menu.addItem(places)
-        // The websites where only one bot answers.
-        let sites = NSMenuItem(title: "Websites With Their Own Bot", action: nil, keyEquivalent: "")
-        sites.submenu = siteItems
-        menu.addItem(sites)
         shareName.target = self
         menu.addItem(shareName)
 
@@ -115,15 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         if env["POINTCHAT_DEMO"] != nil { point() }
-        // POINTCHAT_DEMO_SITES=a.example,-,b.example: as if the pointer went from one website to the
-        // next every second and a half ("-" is no website).
-        if let sites = env["POINTCHAT_DEMO_SITES"] {
-            for (index, site) in sites.split(separator: ",").enumerated() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 + 1.5 * Double(index)) {
-                    MainActor.assumeIsolated { self.session?.model.point(at: site == "-" ? nil : String(site)) }
-                }
-            }
-        }
         if let question = env["POINTCHAT_DEMO_ASK"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 MainActor.assumeIsolated {
@@ -161,25 +147,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         placeItems.addItem(ActionItem("Orca on Another Mac…") { [weak self] in
             if let place = Places.askForOther() { self?.use(place) }
         })
-
-        siteItems.removeAllItems()
-        siteItems.autoenablesItems = false
-        for rule in SiteStore.rules {
-            let item = NSMenuItem(title: SiteStore.title(rule), action: nil, keyEquivalent: "")
-            let inner = NSMenu()
-            inner.addItem(ActionItem("Let Any Bot Answer on \(rule.site)") { [weak self] in
-                SiteStore.remove(rule.site)
-                self?.session?.model.rulesChanged()
-            })
-            item.submenu = inner
-            siteItems.addItem(item)
-        }
-        if !siteItems.items.isEmpty { siteItems.addItem(.separator()) }
-        for line in ["To give a website its own bot: point at the website,", "click the bot's picture in the bar, and choose \"Use Only…\"."] {
-            let hint = NSMenuItem(title: line, action: nil, keyEquivalent: "")
-            hint.isEnabled = false
-            siteItems.addItem(hint)
-        }
 
         accessibilityItem.title = Pointer.allowed ? "Accessibility: On" : "Accessibility: Off. Turn On…"
         accessibilityItem.action = Pointer.allowed ? nil : #selector(openAccessibility)

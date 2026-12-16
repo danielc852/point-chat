@@ -12,6 +12,27 @@ set up in advance: the app has no address, bot or account built in. Each time th
 looks for an Orca running on the Mac it is on, and says so when there is none. An Orca update can
 change the socket this app uses and break it.
 
+## Building
+
+Needs Xcode's command line tools, macOS 15.2 or later.
+
+```sh
+./scripts/build-app.sh          # makes build/PointChat.app
+open build/PointChat.app
+swift test                      # the core: request fingerprint, message text, chat state, ssh commands, websites
+```
+
+The app's identifier is `local.pointchat`. To build it with another one (macOS keeps the app's
+settings and its two permissions under the identifier), set `POINTCHAT_BUNDLE_ID`, in the
+environment or in a file `local.env` beside `Package.swift`, which git leaves out:
+
+```sh
+echo 'POINTCHAT_BUNDLE_ID=com.yourname.pointchat' > local.env
+```
+
+See "Permissions" below for the two macOS permissions the app asks for and how to keep them across
+rebuilds.
+
 ## Using it
 
 1. Press Control+Shift+Space (or the menu bar icon > Point and Chat). A rounded bar appears at
@@ -28,8 +49,9 @@ change the socket this app uses and break it.
 3. Type the question and press Return. The bar grows into a chat with the answer; follow-up
    questions go to the same chat.
 4. Before the first message, a click on the bot's picture lists the bots to choose from (and,
-   under them, which Mac's Orca they are from); Tab goes to the next bot. Esc closes.
-   The chat stays in Orca as one of the bot's chats.
+   under them, which Mac's Orca they are from); Tab goes to the next bot. Esc closes. A question
+   that is still being prepared when the bar closes is not sent. The chat stays in Orca as one of
+   the bot's chats.
 
 The bot gets your question. **Your macOS full name is off by default.** To include it on
 each message, check **Include My Full Name in Messages** in the menu bar. The setting
@@ -41,16 +63,15 @@ The first question can also include context from the screen.
   characters of item text, and the website's scheme, host and port when available.
   Point & Chat can also attach a screenshot. It skips the automatic screenshot if it
   detects a web link in the extracted text or window title.
-- **Drag.** Only the selected picture is attached to your question. The website at the
-  start of the drag determines which bot rule applies. The area can include other windows.
-  Check the outline and the selected bot before pressing Return.
+- **Drag.** Only the selected picture is attached to your question. The area can include
+  other windows. Check the outline and the selected bot before pressing Return.
 
 Screenshots are saved in `~/Library/Application Support/PointChat/shots/`. Taking another
-screenshot triggers cleanup of local captures older than a week. See “What to know before
-using it” for what can still identify you.
+screenshot triggers cleanup of local captures older than a week. See "What to know before
+using it" for what can still identify you.
 
 Until the first message is sent, clicks and drags outside the bar choose things and do not reach
-the app under them. Scrolling still works.
+the app under them. Scrolling still works when Accessibility is on (see "Permissions").
 
 ## Bots of another Mac
 
@@ -80,34 +101,6 @@ the files can remain indefinitely. Local copies of remote bot pictures are cache
 `PointChat --check --on user@address` reads the bot list, pictures and one chat without
 sending a message. **Adding `--image FILE` uploads that file to the other Mac** even
 during a check. Use a sample image you are comfortable leaving there.
-
-## A website with its own bot
-
-A website can be tied to one bot: while the pointer is on that website, only that bot answers.
-The bot's picture in the bar gets a small lock, Tab does nothing, and the bot list shows that
-bot alone. Away from the website, the bot you chose yourself comes back.
-
-- **Add:** point at the website, click the bot's picture, choose the bot (and its Orca), click
-  the picture again and choose "Use Only <bot> on <website>".
-- **Remove:** the same list on that website ("Let Any Bot Answer on <website>"), or menu bar
-  icon > Websites With Their Own Bot.
-- From a terminal, with the program inside the app (`build/PointChat.app/Contents/MacOS/PointChat`,
-  written `PointChat` here; a copy run from elsewhere keeps its settings apart, and the app does
-  not see them): `PointChat --sites`, `PointChat --site shop.example.com --bot NAME [--on
-  user@address]`, `PointChat --site shop.example.com --remove`.
-
-A website is its address without the page (`shop.example.com`, or `localhost:8080` with a port);
-`www.` is ignored, other subdomains are websites of their own. The rule holds the bot's Orca
-too, so a website's bot can be on another Mac while your own choice is this Mac.
-The rule requires the original bot ID on the saved Mac. If the bot is missing or paused, or the rule has no ID, sending
-is blocked. To use a replacement, even one with the same name, remove the rule and
-choose the replacement explicitly.
-
-The website comes from the browser through the Accessibility permission (Chrome and its
-relatives, Safari, Firefox; also apps that are a web page inside, like Claude's). Without that
-permission, or whenever the app cannot identify the website, no rule applies.
-The rules are in this app's settings on this Mac (`defaults read local.pointchat siteRules`, or with the identifier you built it with: see
-"Building").
 
 ## The shortcut and macOS
 
@@ -139,7 +132,8 @@ so `scripts/build-app.sh` signs with a certificate made on the Mac itself, named
 Local Signing", when the login keychain has one; the permissions then survive a rebuild. Without
 it the app is signed "ad hoc", every build counts as a new app, and both permissions must be
 turned off and on again (or cleared with `tccutil reset Accessibility local.pointchat` and
-`tccutil reset ScreenCapture local.pointchat`, then given again).
+`tccutil reset ScreenCapture local.pointchat`, then given again; use your own identifier there if
+you built with `POINTCHAT_BUNDLE_ID`).
 
 To make the certificate on another Mac (once; it is valid for ten years and is only good for
 signing this app on that Mac):
@@ -156,29 +150,13 @@ rm key.pem id.p12 cfg cert.pem
 `security find-identity` lists it as not trusted; signing works all the same. To remove it,
 delete "Point & Chat Local Signing" (certificate and private key) in Keychain Access.
 
-## Building
-
-Needs Xcode's command line tools, macOS 15.2 or later.
-
-```sh
-./scripts/build-app.sh          # makes build/PointChat.app
-open build/PointChat.app
-swift test                      # the Orca side: request fingerprint, message text, chat state
-```
-
-The app's identifier is `local.pointchat`. To build it with another one (macOS keeps the app's
-settings and its two permissions under the identifier), set `POINTCHAT_BUNDLE_ID`, in the
-environment or in a file `local.env` beside `Package.swift`, which git leaves out:
-
-```sh
-echo 'POINTCHAT_BUNDLE_ID=com.yourname.pointchat' > local.env
-```
+## Terminal use
 
 From a terminal, the same program also answers without any window:
 
 ```sh
 build/PointChat.app/Contents/MacOS/PointChat --bots
-build/PointChat.app/Contents/MacOS/PointChat --ask "What is this?" --image /path/to.png
+build/PointChat.app/Contents/MacOS/PointChat --ask "What is this?" [--bot NAME] [--image /path/to.png] [--wait SECONDS]
 build/PointChat.app/Contents/MacOS/PointChat --check --on user@address
 ```
 
@@ -187,7 +165,9 @@ build/PointChat.app/Contents/MacOS/PointChat --check --on user@address
 to include it for one question. `--image` uses the file you supply, including any
 embedded metadata.
 
-Two more, for finding out why something feels slow or looks wrong:
+## Debugging and diagnostics
+
+Two commands for finding out why something feels slow or looks wrong:
 
 ```sh
 open -n build/PointChat.app --args --probe /tmp/probe.txt   # how long "what is under this point?" takes, per app, and which websites are seen
@@ -201,8 +181,8 @@ project names before sharing it.
 How well the blue outline keeps up with the pointer is written down each time choosing ends, in
 `~/Library/Logs/PointChat/pace.log`: how many times the pointer moved, and in milliseconds how
 long it took from a move to the outline being told, how much of that was asking the app, and
-how long the drawing took. `POINTCHAT_DEMO_SWEEP=/tmp/pace.txt` (with `POINTCHAT_DEMO=1`, started
-with `open -n build/PointChat.app --env …`) measures the same with a made-up pointer crossing
+how long the drawing took. `POINTCHAT_DEMO_SWEEP=/tmp/pace.txt` (started with
+`open -n build/PointChat.app --env …`) measures the same with a made-up pointer crossing
 the screen for six seconds, or the area `POINTCHAT_SWEEP_AREA=x,y,width,height`, without
 touching the real mouse.
 
@@ -210,9 +190,7 @@ touching the real mouse.
 Review terminal output before sharing it. Other commands can print bot names, session IDs,
 SSH destinations, local paths and answers.
 
-With `POINTCHAT_DEMO=1` the bar opens by itself. `POINTCHAT_DEMO_SITES=a.example,-,b.example`
-simulates moving between websites (`-` means no website). It overrides actual site detection
-while set. Unset it before using real content.
+With `POINTCHAT_DEMO=1` the bar opens by itself.
 
 Other switches for trying things, none needed in normal use:
 
@@ -220,7 +198,7 @@ Other switches for trying things, none needed in normal use:
   for real** as soon as the bar is open, with nothing pointed at.
 - `POINTCHAT_NO_CLICKS=1`: clicks outside the bar reach the apps under them while choosing.
 - `PointChat --shoot x,y,width,height` saves a screenshot and prints its path.
-- `PointChat --snapshot file.png [bar] [locked]`: draws the bar or the chat with made-up content
+- `PointChat --snapshot file.png [bar]`: draws the bar or the chat with made-up content
   into a picture, without Orca.
 
 ## What to know before using it
@@ -253,10 +231,10 @@ Orca is the name of its makers' product and is used here only to say what this a
 
 - `Sources/PointChatCore/` has no windows and is what the tests cover: `OrcaClient` (one JSON line
   per socket connection, token and socket path read from Orca's `orca-runtime.json` on every call,
-  the envelope and SHA-256 fingerprint Orca wants on a send), `ChatState` (a chat built from
+  the envelope and SHA-256 fingerprint Orca wants on a send), `Transcript` (`ChatState`, built from
   `agentSession.history` pages), `Message` (the text the bot gets), `Remote` (the same requests
-  to another Mac's Orca, through `ssh`) and `Sites` (a website's name from a page's address, and
-  the "this website, this bot only" rules). Orca does not publish this socket's protocol: it was
+  to another Mac's Orca, through `ssh`) and `Sites` (extracting a website's name and origin from a
+  page's address). Orca does not publish this socket's protocol: it was
   worked out by trying, on Orca 1.4.x, and an Orca update can change it.
 - `Sources/PointChat/` is the app: `BigPointer` (the bigger mouse pointer while choosing: macOS's
   own pointer is drawn 1.6 times its size, asked for with window server functions Apple does not
@@ -266,7 +244,9 @@ Orca is the name of its makers' product and is used here only to say what this a
   accessibility service; it looks at where the pointer is 120 times a second instead of waiting
   for macOS to report moves, which it does only some of the time for moves over other apps; clicks and drags through a session event tap), `Capture` (the picture,
   through ScreenCaptureKit, leaving out the app's own windows), `ChatModel` and `ChatPanel` (the
-  bar, the chat and the outline), `Hotkey` (the system-wide shortcut).
+  bar, the chat and the outline), `Places` (which Mac's Orca is used, remembered in the app's
+  settings), `Hotkey` (the system-wide shortcut), `CLI` (the terminal commands) and `main` (the
+  terminal commands when there are arguments, the menu bar app otherwise).
 - Each "point" opens a new chat of the bot (`bots.session.start`), so the bot's Home chat is left
   alone. Orca gives no live feed on its socket, so the chat is read again every second while the
   bot works.
@@ -277,3 +257,7 @@ Orca is the name of its makers' product and is used here only to say what this a
   cannot be answered in the small window.
 - The shortcut is fixed (Control+Shift+Space).
 - No voice input.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

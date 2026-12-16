@@ -208,15 +208,6 @@ final class SitesTests: XCTestCase {
         XCTAssertNil(Sites.name(of: URL(string: "chrome://settings")!))
     }
 
-    func testWhatAPersonWrites() {
-        XCTAssertEqual(Sites.name(typed: " shop.example.com "), "shop.example.com")
-        XCTAssertEqual(Sites.name(typed: "localhost:8080"), "localhost:8080")
-        XCTAssertEqual(Sites.name(typed: "https://preview.shop.example.com/orders"), "preview.shop.example.com")
-        XCTAssertNil(Sites.name(typed: "my desk"))
-        XCTAssertNil(Sites.name(typed: "mydesk"))
-        XCTAssertNil(Sites.name(typed: ""))
-    }
-
     func testOnlyWebsiteOriginIsSent() {
         XCTAssertEqual(Sites.address(of: URL(string: "https://user:pw@shop.example.com/orders/12?token=abc#top")!),
                        "https://shop.example.com")
@@ -226,42 +217,5 @@ final class SitesTests: XCTestCase {
         XCTAssertTrue(sent.contains("The website is https://shop.example.com"))
         XCTAssertFalse(sent.contains("orders"))
         XCTAssertEqual(Message.displayText(sent), "Q")
-    }
-
-    func testOneRulePerWebsite() {
-        var rules = Sites.adding(SiteRule(site: "shop.example.com", host: "alex@192.0.2.10", botId: "b2", bot: "Shop"), to: [])
-        rules = Sites.adding(SiteRule(site: "example.com", host: nil, botId: "b1", bot: "Helper"), to: rules)
-        rules = Sites.adding(SiteRule(site: "example.com", host: nil, botId: "b9", bot: "Planner"), to: rules)
-        XCTAssertEqual(rules.map(\.site), ["example.com", "shop.example.com"])
-        XCTAssertEqual(Sites.rule(for: "example.com", in: rules)?.bot, "Planner")
-        XCTAssertNil(Sites.rule(for: "other.example", in: rules))
-        XCTAssertNil(Sites.rule(for: nil, in: rules))
-        XCTAssertEqual(Sites.decode(Sites.encode(rules)), rules)
-        XCTAssertEqual(Sites.decode("not json"), [])
-        XCTAssertEqual(Sites.removing("example.com", from: rules).map(\.site), ["shop.example.com"])
-
-        XCTAssertNil(Sites.bot(of: rules[1], in: [], on: .mac("alex@192.0.2.10")))
-    }
-
-    func testRuleRequiresTheOriginalBotAndMac() {
-        var rule = SiteRule(site: "shop.example.com", host: nil, botId: "b1", bot: "Shop")
-        let replacement = Bot(id: "b7", name: "Shop", agent: "demo", paused: false, avatarFile: nil)
-        let original = Bot(id: "b1", name: "Renamed", agent: "demo", paused: false, avatarFile: nil)
-        let paused = Bot(id: "b1", name: "Shop", agent: "demo", paused: true, avatarFile: nil)
-        XCTAssertNil(Sites.bot(of: rule, in: [replacement, paused], on: .thisMac))
-        XCTAssertEqual(Sites.bot(of: rule, in: [replacement, original], on: .thisMac), original)
-        rule.host = "other-mac"
-        XCTAssertNil(Sites.bot(of: rule, in: [original], on: .thisMac))
-        XCTAssertEqual(Sites.bot(of: rule, in: [original], on: .mac("other-mac")), original)
-    }
-
-    func testMissingBotIDKeepsWebsiteLocked() {
-        let legacy = Sites.decode(#"[{"site":"shop.example.com","bot":"Shop"}]"#)
-        XCTAssertEqual(legacy.count, 1)
-        let bot = Bot(id: "b1", name: "Shop", agent: "demo", paused: false, avatarFile: nil)
-        for id in [nil, "", "  "] as [String?] {
-            let rule = SiteRule(site: "shop.example.com", host: nil, botId: id, bot: "Shop")
-            XCTAssertNil(Sites.bot(of: rule, in: [bot], on: .thisMac))
-        }
     }
 }

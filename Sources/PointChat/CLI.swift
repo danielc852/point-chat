@@ -20,12 +20,6 @@ enum CLI {
             print("pointer size \(BigPointer.size.map { String($0) } ?? "unknown")")
             return 0
         }
-        if args.contains("--sites") {
-            for rule in SiteStore.rules { print(SiteStore.title(rule)) }
-            if SiteStore.rules.isEmpty { print("No website has a bot of its own.") }
-            return 0
-        }
-        if let typed = value("--site", args) { return site(typed, orca: orca, bot: value("--bot", args), remove: args.contains("--remove")) }
         if args.contains("--bots") { return bots(orca) }
         if args.contains("--check") { return check(orca, image: value("--image", args)) }
         if let i = args.firstIndex(of: "--ask"), i + 1 < args.count {
@@ -38,7 +32,7 @@ enum CLI {
                        wait: Double(value("--wait", args) ?? "") ?? 120, shareName: shareName)
         }
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
-            return Snapshot.write(to: args[i + 1], bar: args.contains("bar"), locked: args.contains("locked"))
+            return Snapshot.write(to: args[i + 1], bar: args.contains("bar"))
         }
         if let i = args.firstIndex(of: "--shoot"), i + 1 < args.count {
             return shoot(args[i + 1])
@@ -51,9 +45,6 @@ enum CLI {
             print("PointChat --check [--image FILE]   try the connection without sending anything to a bot")
             print("  --check --image FILE --on user@address uploads the file to that Mac")
             print("  --on user@address  with any of these: the Orca of that Mac (through ssh) instead")
-            print("PointChat --sites    the websites where only one bot answers")
-            print("PointChat --site shop.example.com --bot NAME [--on user@address]   give a website its own bot")
-            print("PointChat --site shop.example.com --remove                         let any bot answer there again")
             return 0
         }
         return nil
@@ -106,36 +97,6 @@ enum CLI {
                 }
                 print("Picture is at: \(try orca.deliver(picture: URL(fileURLWithPath: image).standardizedFileURL))")
             }
-            return 0
-        } catch {
-            fputs("\(error.localizedDescription)\n", stderr)
-            return 1
-        }
-    }
-
-    /// `--site`: on that website only that bot answers (the bot must exist), or `--remove`.
-    @MainActor private static func site(_ typed: String, orca: OrcaClient, bot wanted: String?, remove: Bool) -> Int32 {
-        guard let site = Sites.name(typed: typed) else {
-            fputs("--site wants a website's address, like shop.example.com or localhost:8080.\n", stderr)
-            return 1
-        }
-        if remove {
-            SiteStore.remove(site)
-            print("Any bot can answer on \(site).")
-            return 0
-        }
-        guard let wanted else {
-            fputs("Say which bot: --bot NAME (or --remove).\n", stderr)
-            return 1
-        }
-        do {
-            guard let bot = try orca.bots().first(where: { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }) else {
-                fputs("Orca on \(orca.place.title) has no bot named \(wanted). Try --bots.\n", stderr)
-                return 1
-            }
-            let rule = SiteRule(site: site, host: orca.place.host, botId: bot.id, bot: bot.name)
-            SiteStore.set(rule)
-            print(SiteStore.title(rule))
             return 0
         } catch {
             fputs("\(error.localizedDescription)\n", stderr)
