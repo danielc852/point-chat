@@ -53,6 +53,8 @@ final class ChatModel: ObservableObject {
     private var clients: [String: OrcaClient] = [:]
     private var known: [String: [Bot]] = [:]
     private var loading: Set<String> = []
+    /// The chat window is put away: a bot that is not working is asked less often.
+    private var away = false
 
     init(orca: OrcaClient?) {
         let place = orca?.place ?? .thisMac
@@ -246,7 +248,7 @@ final class ChatModel: ObservableObject {
                 } catch {
                     if !Task.isCancelled { self.error = error.localizedDescription }
                 }
-                try? await Task.sleep(nanoseconds: waiting ? 1_000_000_000 : 3_000_000_000)
+                try? await Task.sleep(nanoseconds: waiting ? 1_000_000_000 : away ? 10_000_000_000 : 3_000_000_000)
             }
         }
     }
@@ -267,6 +269,22 @@ final class ChatModel: ObservableObject {
         stopped = true
         poll?.cancel()
         poll = nil
+    }
+
+    /// The chat window was put away, or is shown again (then the chat is read at once).
+    func setAway(_ away: Bool) {
+        self.away = away
+        guard !away, poll != nil, let sessionId else { return }
+        poll?.cancel()
+        poll = nil
+        startPolling(sessionId)
+    }
+
+    /// For `POINTCHAT_DEMO_CHAT`: the made-up bot finishes its made-up answer.
+    func sampleAnswer() {
+        entries.append(Entry(id: "d", who: .bot, text: "Done: the unused variable is gone and the build is green again."))
+        waiting = false
+        tool = nil
     }
 
     /// Made-up content for the layout picture (`--snapshot`).

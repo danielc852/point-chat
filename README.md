@@ -46,12 +46,21 @@ rebuilds.
      of it.
    - **Click**: keeps that item, wherever the pointer goes next.
    - **Drag**: keeps the dragged area instead (a picture only).
-3. Type the question and press Return. The bar grows into a chat with the answer; follow-up
-   questions go to the same chat.
+3. Type the question and press Return. The bar grows into a chat with the answer, in the middle
+   of the window you pointed at (or where you had dragged the bar); follow-up questions go to
+   the same chat.
 4. Before the first message, a click on the bot's picture lists the bots to choose from (and,
    under them, which Mac's Orca they are from); Tab goes to the next bot. Esc closes. A question
    that is still being prepared when the bar closes is not sent. The chat stays in Orca as one of
    the bot's chats.
+5. **Move it:** drag the bar by any empty part of it, and the chat by the strip at its top (the
+   bot's name included) or by its edge. It stays where you put it.
+6. **Carry on with your work:** once a question has gone, a click on another window puts the chat
+   away; the bot goes on working. When it has answered (or asks something, or something went
+   wrong), a red dot appears on the menu bar icon. Control+Shift+Space, or the first line of the
+   icon's menu, shows the chat again where it was. Esc and the chat's ✕ close it for good; the
+   menu's "Point and Chat" closes it and starts a new one. (Before a question is sent, clicks
+   choose what to ask about, so the bar stays.)
 
 The bot gets your question. **Your macOS full name is off by default.** To include it on
 each message, check **Include My Full Name in Messages** in the menu bar. The setting
@@ -196,6 +205,8 @@ Other switches for trying things, none needed in normal use:
 
 - `POINTCHAT_DEMO_ASK="a question"` (with `POINTCHAT_DEMO=1`): **sends that question to the bot
   for real** as soon as the bar is open, with nothing pointed at.
+- `POINTCHAT_DEMO_CHAT=1`: shows a made-up chat whose made-up bot answers four seconds later
+  (nothing goes to Orca), to try how the chat is moved, put away and shown again.
 - `POINTCHAT_NO_CLICKS=1`: clicks outside the bar reach the apps under them while choosing.
 - `PointChat --shoot x,y,width,height` saves a screenshot and prints its path.
 - `PointChat --snapshot file.png [bar]`: draws the bar or the chat with made-up content
@@ -249,7 +260,10 @@ Orca is the name of its makers' product and is used here only to say what this a
   terminal commands when there are arguments, the menu bar app otherwise).
 - Each "point" opens a new chat of the bot (`bots.session.start`), so the bot's Home chat is left
   alone. Orca gives no live feed on its socket, so the chat is read again every second while the
-  bot works.
+  bot works (every three seconds when it does not, every ten while the chat is put away).
+- The chat is put away when its window stops being the one that gets the keyboard, so another
+  app brought forward with the keyboard puts it away too. What counts as "the bot has answered"
+  is in `Away` (with tests).
 
 ## Not done yet
 

@@ -14,6 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let shareName = NSMenuItem(title: "Include My Full Name in Messages", action: #selector(toggleName), keyEquivalent: "")
     private let placeItems = NSMenu()
     private var signals: [DispatchSourceSignal] = []
+    private let pointItem = NSMenuItem(title: "Point and Chat", action: #selector(point), keyEquivalent: "")
+    /// Shows the chat that was put away; only in the menu while there is one.
+    private let chatItem = NSMenuItem(title: "", action: #selector(showChat), keyEquivalent: "")
+    /// The red dot on the menu bar icon: the bot has answered in a chat that is put away.
+    private let dot = NSView(frame: CGRect(x: 0, y: 0, width: 7, height: 7))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bigger mouse pointer belongs to the whole login session: put the normal size back
@@ -30,18 +35,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             signals.append(source)
         }
 
-        hotkey = Hotkey(keyCode: kVK_Space, modifiers: controlKey | shiftKey) { [weak self] in self?.point() }
+        hotkey = Hotkey(keyCode: kVK_Space, modifiers: controlKey | shiftKey) { [weak self] in self?.shortcut() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "Point & Chat")
-        let menu = NSMenu()
-        let pointItem = NSMenuItem(title: "Point and Chat", action: #selector(point), keyEquivalent: "")
-        pointItem.target = self
-        if hotkey != nil {
-            // Shown next to the title; the shortcut itself is the system-wide one above.
-            pointItem.keyEquivalent = " "
-            pointItem.keyEquivalentModifierMask = [.control, .shift]
+        if let button = statusItem.button {
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = NSColor.systemRed.cgColor
+            dot.layer?.cornerRadius = dot.frame.width / 2
+            dot.isHidden = true
+            button.addSubview(dot)
         }
+        let menu = NSMenu()
+        chatItem.target = self
+        chatItem.isHidden = true
+        menu.addItem(chatItem)
+        pointItem.target = self
         menu.addItem(pointItem)
         if hotkey == nil {
             let note = NSMenuItem(title: "Control+Shift+Space is taken by another app", action: nil, keyEquivalent: "")
@@ -101,11 +110,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // POINTCHAT_DEMO_SWEEP=FILE measures how well the outline keeps up with a made-up
         // pointer for six seconds, writes the numbers to FILE and quits.
         if let file = env["POINTCHAT_DEMO_SWEEP"] {
-            let session = PointSession(orca: OrcaClient(place: Places.current)) { [weak self] in self?.session = nil }
-            self.session = session
+            let session = begin(ChatModel(orca: OrcaClient(place: Places.current)))
             session.sweep(seconds: 6) { summary in
                 try? (summary + "\n").write(toFile: file, atomically: true, encoding: .utf8)
                 NSApp.terminate(nil)
+            }
+            return
+        }
+        // POINTCHAT_DEMO_CHAT shows a made-up chat (nothing goes to Orca) whose made-up bot
+        // answers four seconds later: for trying how the chat is put away and comes back.
+        if env["POINTCHAT_DEMO_CHAT"] != nil {
+            let session = begin(.sample(started: true))
+            session.open()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                MainActor.assumeIsolated { session.model.sampleAnswer() }
             }
             return
         }
@@ -120,6 +138,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+    }
+
+    /// A new bar or chat: the menu bar icon follows whether it is on screen.
+    private func begin(_ model: ChatModel) -> PointSession {
+        let session = PointSession(model: model) { [weak self] in
+            self?.session = nil
+            self?.showNotice()
+        }
+        session.onPresence = { [weak self] _ in self?.showNotice() }
+        self.session = session
+        return session
+    }
+
+    /// The red dot is on the icon while a chat that is put away has something new from the bot.
+    private func showNotice() {
+        let news = session?.presence == .news
+        dot.isHidden = !news
+        guard let button = statusItem.button else { return }
+        dot.frame.origin = CGPoint(x: button.bounds.maxX - dot.frame.width - 2,
+                                   y: button.isFlipped ? 3 : button.bounds.maxY - dot.frame.height - 3)
+        button.toolTip = news ? "\(session?.model.botName ?? "The bot") has answered. Control+Shift+Space shows the chat." : nil
     }
 
     private func use(_ place: OrcaPlace) {
@@ -137,6 +176,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         shareName.state = UserDefaults.standard.bool(forKey: "shareFullName") ? .on : .off
+        // A chat that is put away comes first, and the shortcut is its own until it is shown.
+        let away = session.flatMap { $0.presence == .shown ? nil : $0 }
+        chatItem.isHidden = away == nil
+        if let away {
+            let bot = away.model.botName ?? "the Bot"
+            chatItem.title = away.presence == .news ? "Show the Answer From \(bot)" : "Show the Chat With \(bot)"
+        }
+        // Shown next to the title; the shortcut itself is the system-wide one.
+        for item in [chatItem, pointItem] {
+            let has = hotkey != nil && (item === chatItem) == (away != nil)
+            item.keyEquivalent = has ? " " : ""
+            item.keyEquivalentModifierMask = has ? [.control, .shift] : []
+        }
+
         placeItems.removeAllItems()
         for place in Places.all {
             placeItems.addItem(ActionItem(Places.menuTitle(place), on: place == Places.current) { [weak self] in
@@ -170,11 +223,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
-    /// The shortcut: the bar appears and the pointer starts choosing. Pressed again before
-    /// anything was sent, it puts the bar away.
+    /// The shortcut. A chat that was put away comes back; otherwise it is `point`.
+    private func shortcut() {
+        if let open = session, open.presence != .shown { return open.reveal() }
+        point()
+    }
+
+    @objc private func showChat() {
+        session?.reveal()
+    }
+
+    /// The bar appears and the pointer starts choosing. With a bar already there and nothing
+    /// sent, it puts the bar away. A chat (on screen or put away) is closed for the new bar.
     @objc func point() {
         if let open = session {
-            let untouched = !open.model.started
+            let untouched = !open.model.started && !open.model.sending
             open.close()
             if untouched { return }
         }
@@ -191,13 +254,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard accessibility || screen else { return explainPermissions() }
 
-        let session = PointSession(orca: OrcaClient(place: Places.current)) { [weak self] in self?.session = nil }
+        let session = begin(ChatModel(orca: OrcaClient(place: Places.current)))
         if !accessibility {
             session.model.hint = "Accessibility is off for Point & Chat, so it can only take whole windows or an area you drag, and cannot read their text."
         } else if !screen {
             session.model.hint = "Screen Recording is off for Point & Chat, so the bot gets the text you point at but no picture."
         }
-        self.session = session
         session.show()
     }
 

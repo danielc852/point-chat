@@ -219,3 +219,38 @@ final class SitesTests: XCTestCase {
         XCTAssertEqual(Message.displayText(sent), "Q")
     }
 }
+
+final class AwayTests: XCTestCase {
+    private let asked = Entry(id: "q", who: .person, text: "Why is this red?")
+
+    func testNothingNewWhileTheBotStillWorks() {
+        let seen = Away.seen([asked])
+        XCTAssertFalse(Away.hasNews([asked], seen: seen, working: true))
+        // A first part of the answer is not the answer yet.
+        XCTAssertFalse(Away.hasNews([asked, Entry(id: "a", who: .bot, text: "Looking")], seen: seen, working: true))
+    }
+
+    func testAFinishedAnswerIsNews() {
+        let seen = Away.seen([asked])
+        XCTAssertTrue(Away.hasNews([asked, Entry(id: "a", who: .bot, text: "The lint step failed.")], seen: seen, working: false))
+    }
+
+    func testAnAnswerAlreadyReadIsNotNews() {
+        let all = [asked, Entry(id: "a", who: .bot, text: "The lint step failed.")]
+        XCTAssertFalse(Away.hasNews(all, seen: Away.seen(all), working: false))
+        // The person's own next question is not news either.
+        XCTAssertFalse(Away.hasNews(all + [Entry(id: "q2", who: .person, text: "And now?")], seen: Away.seen(all), working: false))
+    }
+
+    func testAHalfWrittenAnswerCountsOnceFinished() {
+        let half = [asked, Entry(id: "a", who: .bot, text: "The lint")]
+        let whole = [asked, Entry(id: "a", who: .bot, text: "The lint step failed.")]
+        XCTAssertFalse(Away.hasNews(half, seen: Away.seen(half), working: true))
+        XCTAssertTrue(Away.hasNews(whole, seen: Away.seen(half), working: false))
+    }
+
+    func testAQuestionFromTheBotIsNewsEvenWhileItWorks() {
+        let card = Entry(id: "c", who: .card, text: "May I change the file?")
+        XCTAssertTrue(Away.hasNews([asked, card], seen: Away.seen([asked]), working: true))
+    }
+}

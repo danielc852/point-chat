@@ -22,6 +22,34 @@ private struct Blur: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
+/// A part of the window that moves the window when it is dragged: the strip at the top of the
+/// chat, and every empty part of the bar.
+private struct DragArea: NSViewRepresentable {
+    final class Handle: NSView {
+        /// Where in the window the mouse took hold of it.
+        private var grip: CGPoint?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            let at = window.convertPoint(toScreen: event.locationInWindow)
+            grip = CGPoint(x: at.x - window.frame.minX, y: at.y - window.frame.minY)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let grip else { return }
+            let at = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(CGPoint(x: at.x - grip.x, y: at.y - grip.y))
+        }
+
+        override func mouseUp(with event: NSEvent) { grip = nil }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ view: Handle, context: Context) {}
+}
+
 /// The colour that reads on top of `Color.primary`: white in light mode, near black in dark mode.
 private let onPrimary = Color(nsColor: .windowBackgroundColor)
 
@@ -111,6 +139,7 @@ struct ChatView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { geo in Color.clear.preference(key: HeightKey.self, value: geo.size.height) })
         .onPreferenceChange(HeightKey.self) { model.onHeight($0) }
+        .background(DragArea())
         .background(Blur())
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(0.12)))
@@ -152,7 +181,8 @@ struct ChatView: View {
         }
     }
 
-    /// Close on the left, the bot in the middle; the chat scrolls underneath.
+    /// Close on the left, the bot in the middle; the chat scrolls underneath. The whole strip
+    /// is a handle: dragging it moves the chat.
     private var header: some View {
         ZStack {
             HStack(spacing: 8) {
@@ -164,6 +194,7 @@ struct ChatView: View {
             .frame(height: 38)
             .background(onPrimary, in: Capsule())
             .shadow(color: .black.opacity(0.12), radius: 6, y: 1)
+            .overlay(DragArea()) // the bot's name is part of the handle
 
             HStack {
                 Button { model.onClose() } label: {
@@ -175,12 +206,15 @@ struct ChatView: View {
                 }
                 .buttonStyle(.plain)
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 1)
-                .help("Close (Esc). The chat stays in Orca.")
+                .help("Close (Esc). The chat stays in Orca. A click on another window only puts the chat away.")
                 Spacer()
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(DragArea())
+        .help("Drag to move the chat")
     }
 
     @ViewBuilder
@@ -334,7 +368,21 @@ private final class OutlineView: NSView {
 /// One "point": the bar, the blue outline that follows the pointer, and the chat they turn into.
 @MainActor
 final class PointSession {
+    /// On screen; put away by a click on another window; or put away with something from the
+    /// bot that the person has not seen yet.
+    enum Presence { case shown, away, news }
+
     let model: ChatModel
+    private(set) var presence = Presence.shown {
+        didSet { if presence != oldValue { onPresence(presence) } }
+    }
+    var onPresence: (Presence) -> Void = { _ in }
+    /// What the bot had said when the chat was put away.
+    private var seen: [String: String] = [:]
+    private var resign: NSObjectProtocol?
+    private var changes: AnyCancellable?
+    /// The chat has been given its place (the middle of the window that was pointed at).
+    private var centred = false
     private let panel: KeyPanel
     private let outline: NSWindow
     private let pointer = Pointer()
@@ -356,9 +404,9 @@ final class PointSession {
     private var sweeping = false
     private let onClose: () -> Void
 
-    init(orca: OrcaClient, onClose: @escaping () -> Void) {
+    init(model: ChatModel, onClose: @escaping () -> Void) {
         self.onClose = onClose
-        model = ChatModel(orca: orca)
+        self.model = model
 
         // The bar opens low on the screen the pointer is on, out of the way of most content.
         let mouse = NSEvent.mouseLocation
@@ -385,13 +433,14 @@ final class PointSession {
         panel.isFloatingPanel = true
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 2) // above the outline
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = false // `DragArea` moves it
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let host = NSHostingView(rootView: ChatView(model: model))
         host.sizingOptions = []
         panel.contentView = host
+        placedAt = frame.origin
 
         model.onClose = { [weak self] in self?.close() }
         model.onHeight = { [weak self] height in self?.resize(to: height) }
@@ -400,6 +449,49 @@ final class PointSession {
         pointer.onTarget = { [weak self] target in self?.mark(target) }
         pointer.onChoosing = { [weak self] in self?.model.choosingTarget = $0 }
         model.onPickBot = { [weak self] in self?.pickBot() }
+
+        // A click on another window (or another app coming to the front) takes the keyboard
+        // away from the chat: that puts the chat away.
+        resign = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.putAway() }
+        }
+        // (The model says a change is coming, so look once it has happened.)
+        changes = model.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in self?.lookForNews() }
+    }
+
+    // MARK: Put away and shown again
+
+    /// Once a question has gone, the chat leaves the screen when the person turns to another
+    /// window. The bot goes on working and the chat is still read; `reveal` shows it again.
+    /// Before that the bar stays: clicking on things is how something is chosen.
+    private func putAway() {
+        guard !closed, presence == .shown, model.started || model.sending else { return }
+        seen = Away.seen(model.entries)
+        presence = .away
+        model.setAway(true)
+        panel.orderOut(nil)
+        outline.orderOut(nil) // the blue outline goes with it, and does not come back: what it was on may have moved
+        debugLog("put away")
+        lookForNews()
+    }
+
+    private func lookForNews() {
+        guard !closed, presence != .shown else { return }
+        // The first question could not be sent: show why, there is no chat to come back to.
+        if !model.started, !model.sending { return reveal(takeKeyboard: false) }
+        guard presence == .away else { return }
+        if model.error != nil || Away.hasNews(model.entries, seen: seen, working: model.waiting) {
+            presence = .news
+            debugLog("news while away")
+        }
+    }
+
+    func reveal(takeKeyboard: Bool = true) {
+        guard !closed, presence != .shown else { return }
+        presence = .shown
+        model.setAway(false)
+        if takeKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        debugLog("shown again at \(panel.frame)")
     }
 
     /// The list of bots, and under it which Orca they are from.
@@ -432,7 +524,22 @@ final class PointSession {
         if !model.started, !closed { panel.makeKeyAndOrderFront(nil) }
     }
 
+    /// The bar, where the pointer chooses what the question is about.
     func show() {
+        open()
+        // The outline follows the pointer until the person starts typing (or clicks, or drags an
+        // area); clearing the text lets it follow again.
+        typing = model.$draft.sink { [weak self] draft in
+            guard let self, !self.model.started else { return }
+            self.pointer.typing = !draft.isEmpty
+        }
+        pointer.start()
+        BigPointer.start()
+        model.loadBots()
+    }
+
+    /// Only the window and its keys (`POINTCHAT_DEMO_CHAT` shows a made-up chat with it).
+    func open() {
         panel.makeKeyAndOrderFront(nil)
         debugLog("bar \(panel.frame) visible \(panel.isVisible) key \(panel.isKeyWindow)")
         // Esc closes, Tab changes the bot, and with nothing typed the Up and Down arrows take
@@ -455,15 +562,6 @@ final class PointSession {
             }
             return nil
         }
-        // The outline follows the pointer until the person starts typing (or clicks, or drags an
-        // area); clearing the text lets it follow again.
-        typing = model.$draft.sink { [weak self] draft in
-            guard let self, !self.model.started else { return }
-            self.pointer.typing = !draft.isEmpty
-        }
-        pointer.start()
-        BigPointer.start()
-        model.loadBots()
     }
 
     /// For measuring (`POINTCHAT_DEMO_SWEEP`): the bar opens, and a made-up pointer runs across
@@ -510,7 +608,7 @@ final class PointSession {
     /// bottom middle of that window, or just under it when the window is small.
     private func follow(_ window: CGRect) {
         guard !model.started, window != home else { return }
-        if Date() > settled, let placedAt, !Self.near(panel.frame.origin, placedAt) { return } // dragged by the person
+        if dragged { return }
         let first = home == nil
         home = window
 
@@ -553,7 +651,7 @@ final class PointSession {
                 guard let self, moved, !self.closed else { return }
                 for delay in [0.05, 0.25] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                        guard let self, !self.closed else { return }
+                        guard let self, !self.closed, self.presence == .shown else { return }
                         self.outline.orderFrontRegardless()
                         self.panel.makeKeyAndOrderFront(nil)
                     }
@@ -562,6 +660,12 @@ final class PointSession {
         }
         raising = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (raised == nil ? 0 : 0.3), execute: work)
+    }
+
+    /// The window is not where we last put it: the person dragged it, and it is left there.
+    private var dragged: Bool {
+        guard Date() > settled, let placedAt else { return false }
+        return !Self.near(panel.frame.origin, placedAt)
     }
 
     private static func near(_ a: CGPoint, _ b: CGPoint) -> Bool {
@@ -575,13 +679,31 @@ final class PointSession {
         return await pointer.collect()
     }
 
-    /// The window is as tall as its content and grows upwards from the bar.
+    /// The window is as tall as its content. The bar grows upwards. The chat goes to the middle
+    /// of the window that was pointed at (unless the person had put the bar somewhere
+    /// themselves) and from then on keeps its middle wherever it is, growing up and down.
     private func resize(to height: CGFloat) {
-        guard height > 0, abs(panel.frame.height - height) > 0.5 else { return }
+        guard height > 0 else { return }
+        if let screen = panel.screen { visible = screen.visibleFrame } // it may have been dragged to another screen
+        let moved = dragged
         var frame = panel.frame
+        if model.started {
+            var middle = CGPoint(x: frame.midX, y: frame.midY)
+            if !centred {
+                centred = true
+                if !moved {
+                    let area = home.map { Geometry.flip($0) } ?? visible
+                    middle = CGPoint(x: area.midX, y: area.midY)
+                    if let screen = NSScreen.screens.first(where: { $0.frame.contains(middle) }) { visible = screen.visibleFrame }
+                }
+            }
+            frame.origin = CGPoint(x: middle.x - frame.width / 2, y: middle.y - height / 2)
+        }
         frame.size.height = height
-        frame.origin.y = max(min(frame.origin.y, visible.maxY - height - 8), visible.minY + 8)
-        if let placedAt, Self.near(placedAt, panel.frame.origin) { self.placedAt = frame.origin } // our own move, not a drag
+        frame.origin.x = min(max(frame.origin.x, visible.minX + 8), visible.maxX - frame.width - 8).rounded()
+        frame.origin.y = max(min(frame.origin.y, visible.maxY - height - 8), visible.minY + 8).rounded()
+        guard abs(frame.height - panel.frame.height) > 0.5 || !Self.near(frame.origin, panel.frame.origin) else { return }
+        if !moved { placedAt = frame.origin } // our own move, not a drag
         panel.setFrame(frame, display: true)
         panel.invalidateShadow()
     }
@@ -594,10 +716,13 @@ final class PointSession {
         BigPointer.stop()
         raising?.cancel()
         typing = nil
+        changes = nil
+        if let resign { NotificationCenter.default.removeObserver(resign) }
         model.stop()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         panel.orderOut(nil)
         outline.orderOut(nil)
+        presence = .shown // nothing is waiting behind the menu bar icon any more
         onClose()
     }
 }
